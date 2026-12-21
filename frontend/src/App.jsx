@@ -127,6 +127,11 @@ function getSubjectRequirement(subject, className) {
   return subject.requirements?.[className] || subject.requirement || "required";
 }
 
+function getSubjectMaxScore(subject) {
+  const maxScore = Number(subject?.maxScore);
+  return Number.isFinite(maxScore) && maxScore > 0 ? maxScore : 20;
+}
+
 const STORAGE_KEY = "gestwatara:data:v1";
 
 function readStoredSnapshot() {
@@ -165,12 +170,12 @@ function App() {
   const [gradeAssessments, setGradeAssessments] = useState(() => (Array.isArray(storedSnapshot.gradeAssessments) ? storedSnapshot.gradeAssessments : []));
   const [selectedGradeAssessmentId, setSelectedGradeAssessmentId] = useState("");
   const [showCreateAssessmentForm, setShowCreateAssessmentForm] = useState(false);
+  const [assessmentCreateHighlight, setAssessmentCreateHighlight] = useState(0);
   const [gradeAssessmentName, setGradeAssessmentName] = useState("");
   const [gradeAssessmentDateParts, setGradeAssessmentDateParts] = useState(["", "", ""]);
   const assessmentDateDayRef = useRef(null);
   const assessmentDateMonthRef = useRef(null);
   const assessmentDateYearRef = useRef(null);
-  const [gradeAssessmentMax, setGradeAssessmentMax] = useState("20");
   const [gradeDrafts, setGradeDrafts] = useState({});
   const [gradeEntryLocked, setGradeEntryLocked] = useState(false);
   const [selectedGradeStudentKey, setSelectedGradeStudentKey] = useState("");
@@ -207,7 +212,7 @@ function App() {
   const [showSubjectAddForm, setShowSubjectAddForm] = useState(false);
   const [subjects, setSubjects] = useState(() => (Array.isArray(storedSnapshot.subjects) ? storedSnapshot.subjects : []));
   const [editingSubjectIndex, setEditingSubjectIndex] = useState(null);
-  const [editingSubject, setEditingSubject] = useState({ name: "", requirement: "required", coefficient: "1" });
+  const [editingSubject, setEditingSubject] = useState({ name: "", requirement: "required", coefficient: "1", maxScore: "20" });
   const [editingSubjectCoefficientIndex, setEditingSubjectCoefficientIndex] = useState(null);
   const [subjectCoefficientDraft, setSubjectCoefficientDraft] = useState({ className: initialSchoolClasses[0], coefficient: "", requirement: "required" });
   const [subjectNotice, setSubjectNotice] = useState("");
@@ -768,6 +773,7 @@ function App() {
       coefficients,
       requirements,
       requirement: requirements[newSubjectClasses[0]] || "required",
+      maxScore: 20,
     }]);
     setSelectedGradeSubject((current) => current || subject);
     setNewSubject("");
@@ -948,6 +954,15 @@ function App() {
       "fr-FR",
     ));
   const selectedGradeAssessment = gradeAssessments.find(({ id }) => id === selectedGradeAssessmentId) || null;
+  const filteredGradeAssessments = gradeAssessments.filter((assessment) =>
+    assessment.id === selectedGradeAssessmentId
+    || (
+      assessment.subject === selectedGradeSubject
+      && assessment.term === selectedGradeTerm
+    ),
+  );
+  const selectedGradeSubjectData = subjects.find(({ name }) => name === selectedGradeSubject) || null;
+  const gradeMaxScore = getSubjectMaxScore(selectedGradeSubjectData);
   const gradeSubjectOptions = subjects.map(({ name }) => name);
   const gradeSubjectClassOptions = selectedGradeClass ? subjects
     .filter((subject) => {
@@ -959,7 +974,6 @@ function App() {
     : [];
   const gradebookClassStudents = registeredStudents
     .filter(({ className }) => selectedGradeClass === "Toutes les classes" || className === selectedGradeClass)
-    .filter(({ className }) => !selectedGradeAssessment || selectedGradeAssessment.className === "Toutes les classes" || className === selectedGradeAssessment.className)
     .sort((left, right) => `${left.student.lastName} ${left.student.firstName}`.localeCompare(
       `${right.student.lastName} ${right.student.firstName}`,
       "fr-FR",
@@ -984,11 +998,11 @@ function App() {
   ).length;
   const gradebookScores = gradebookClassStudents
     .filter((entry) => selectedGradeAssessment && Object.hasOwn(selectedGradeAssessment.grades, getStudentKey(entry)))
-    .map((entry) => Number(selectedGradeAssessment.grades[getStudentKey(entry)]) / selectedGradeAssessment.maxScore * 20);
+    .map((entry) => Number(selectedGradeAssessment.grades[getStudentKey(entry)]) / gradeMaxScore * 20);
   const gradebookAverage = gradebookScores.length ? gradebookScores.reduce((total, grade) => total + grade, 0) / gradebookScores.length : null;
   const gradeDraftKey = selectedGradeAssessment && selectedGradeStudentEntry ? `${selectedGradeAssessment.id}::${selectedGradeStudentKey}` : "";
   const gradeDraftValue = gradeDraftKey ? gradeDrafts[gradeDraftKey] : "";
-  const gradeDraftOver20 = gradeDraftValue !== "" && gradeDraftValue !== undefined && Number.isFinite(Number(gradeDraftValue)) ? Number(gradeDraftValue) / selectedGradeAssessment.maxScore * 20 : null;
+  const gradeDraftOver20 = gradeDraftValue !== "" && gradeDraftValue !== undefined && Number.isFinite(Number(gradeDraftValue)) ? Number(gradeDraftValue) / gradeMaxScore * 20 : null;
   const gradebookProgress = gradebookClassStudents.length ? Math.round((gradebookEnteredCount / gradebookClassStudents.length) * 100) : 0;
   const hasNewSubjectName = newSubject.trim().length > 0;
   const femaleStudentCount = registeredStudents.filter(({ student }) => student.gender === "F").length;
@@ -1461,23 +1475,25 @@ function App() {
   function resetCreateAssessmentForm() {
     setShowCreateAssessmentForm(true);
     setGradeAssessmentName("");
-    setGradeAssessmentMax("20");
     setGradeAssessmentDateParts(["", "", ""]);
-    setSelectedGradeSubject("");
   }
 
   function cancelCreateAssessmentForm() {
     setGradeAssessmentName("");
-    setGradeAssessmentMax("20");
     setGradeAssessmentDateParts(["", "", ""]);
-    setSelectedGradeSubject("");
     setShowCreateAssessmentForm(false);
   }
+
+  useEffect(() => {
+    if (!assessmentCreateHighlight) return undefined;
+    const timeoutId = window.setTimeout(() => setAssessmentCreateHighlight(0), 1800);
+    return () => window.clearTimeout(timeoutId);
+  }, [assessmentCreateHighlight]);
 
   function createGradeAssessment(event) {
     event.preventDefault();
     const name = gradeAssessmentName.trim();
-    const maxScore = Number(gradeAssessmentMax);
+    const maxScore = gradeMaxScore;
     const date = parseFrenchDate(gradeAssessmentDateParts.join("/"));
     if (!date) {
       const dateInput = event.currentTarget.elements.namedItem("assessment-date-day");
@@ -1491,7 +1507,7 @@ function App() {
       name,
       date,
       maxScore,
-      className: selectedGradeClass,
+      className: "Toutes les classes",
       subject: selectedGradeSubject,
       term: selectedGradeTerm,
       grades: {},
@@ -1531,7 +1547,7 @@ function App() {
     if (!selectedGradeAssessment) return;
     const gradeKey = `${selectedGradeAssessment.id}::${getStudentKey(entry)}`;
     const grade = Number(gradeDrafts[gradeKey]);
-    if (!Number.isFinite(grade) || grade < 0 || grade > selectedGradeAssessment.maxScore) return;
+    if (!Number.isFinite(grade) || grade < 0 || grade > gradeMaxScore) return;
     setGradeAssessments((current) => current.map((assessment) => assessment.id === selectedGradeAssessment.id
       ? { ...assessment, grades: { ...assessment.grades, [getStudentKey(entry)]: grade } }
       : assessment));
@@ -1863,7 +1879,11 @@ function App() {
               </div>
               <div className="results-filters">
                 <label>Trimestre
-                  <select value={selectedGradeTerm} onChange={(event) => setSelectedGradeTerm(Number(event.target.value))}>
+                  <select value={selectedGradeTerm} onChange={(event) => {
+                    setSelectedGradeTerm(Number(event.target.value));
+                    setSelectedGradeAssessmentId("");
+                    setSelectedGradeStudentKey("");
+                  }}>
                     {resultTerms.map((term, index) => <option key={term} value={index}>{term}</option>)}
                   </select>
                 </label>
@@ -1900,30 +1920,53 @@ function App() {
               <div className="gradebook-assessment-tools">
                 <div className="gradebook-assessment-select-row">
                   <label>Évaluation
-                  <select value={selectedGradeAssessmentId} onChange={(event) => {
-                    const assessment = gradeAssessments.find(({ id }) => id === event.target.value);
-                    setSelectedGradeAssessmentId(event.target.value);
-                    setSelectedGradeStudentKey("");
-                    setGradeStudentQuery("");
-                    setGradeEntryLocked(false);
-                  }}>
-                    <option value="">Choisir une évaluation</option>
-                    {gradeAssessments.filter((assessment) => assessment.className === selectedGradeClass && assessment.subject === selectedGradeSubject && assessment.term === selectedGradeTerm).map((assessment) => <option key={assessment.id} value={assessment.id}>{assessment.name} · {assessment.className} · {assessment.subject}</option>)}
-                  </select>
+                  {filteredGradeAssessments.length ? (
+                    <select value={selectedGradeAssessmentId} onChange={(event) => {
+                      setSelectedGradeAssessmentId(event.target.value);
+                      setSelectedGradeStudentKey("");
+                      setGradeStudentQuery("");
+                      setGradeEntryLocked(false);
+                    }}>
+                      <option value="" disabled>Choisir une évaluation</option>
+                      {filteredGradeAssessments.map((assessment) => <option key={assessment.id} value={assessment.id}>{assessment.name}</option>)}
+                    </select>
+                  ) : (
+                    <button
+                      type="button"
+                      className="gradebook-assessment-placeholder"
+                      onClick={() => setAssessmentCreateHighlight((current) => current + 1)}
+                    >
+                      Créez d’abord une évaluation
+                    </button>
+                  )}
                   </label>
                   <button type="button" className="gradebook-delete-assessment-button" disabled={!selectedGradeAssessment} onClick={deleteSelectedGradeAssessment}>
                     <Trash2 size={14} /> Supprimer
                   </button>
-                  {!showCreateAssessmentForm && <button type="button" className="gradebook-create-button" onClick={resetCreateAssessmentForm}><Plus size={15} /> Créer une évaluation</button>}
+                  <button
+                    type="button"
+                    key={assessmentCreateHighlight}
+                    className={`gradebook-create-button${assessmentCreateHighlight ? " gradebook-create-button-active" : ""}`}
+                    onClick={resetCreateAssessmentForm}
+                  >
+                    <Plus size={15} /> Créer une évaluation
+                  </button>
                 </div>
                 <div className="gradebook-filters-row">
                   <label>Classe
                     <select value={selectedGradeClass} onChange={(event) => {
                       const value = event.target.value;
                       setSelectedGradeClass(value);
-                      setSelectedGradeSubject("");
+                      const coefficients = subjects.map((subject) => ({
+                        name: subject.name,
+                        coefficients: getSubjectCoefficients(subject, schoolClasses),
+                      }));
+                      if (selectedGradeSubject && !coefficients.some(({ name, coefficients: classCoefficients }) =>
+                        name === selectedGradeSubject && classCoefficients[value] !== undefined,
+                      )) {
+                        setSelectedGradeSubject("");
+                      }
                       setSelectedGradeStudentKey("");
-                      setSelectedGradeAssessmentId("");
                     }}>
                       <option value="">Choisir une classe</option>
                       {schoolClasses.map((className) => <option key={className} value={className}>{className}</option>)}
@@ -1933,11 +1976,31 @@ function App() {
                     <select value={selectedGradeSubject} onChange={(event) => {
                       setSelectedGradeSubject(event.target.value);
                       setSelectedGradeStudentKey("");
-                      setSelectedGradeAssessmentId("");
                     }}>
                       <option value="" disabled className="gradebook-blurred-option">Choisir une matière</option>
                       {gradeSubjectClassOptions.map((subject) => <option key={subject} value={subject}>{subject}</option>)}
                     </select>
+                  </label>
+                  <label className="gradebook-bareme-field">Barème
+                      <input
+                        type="number"
+                        min="1"
+                        max="1000"
+                        step="1"
+                        value={selectedGradeSubject ? gradeMaxScore : ""}
+                        placeholder="Choisir une matière"
+                        disabled={!selectedGradeSubject}
+                        onChange={(event) => {
+                          const maxScore = Number(event.target.value);
+                          if (!selectedGradeSubject || !Number.isFinite(maxScore) || maxScore <= 0) return;
+                          setSubjects((current) => current.map((subject) =>
+                            subject.name === selectedGradeSubject
+                              ? { ...subject, maxScore }
+                              : subject,
+                          ));
+                        }}
+                        onWheel={(event) => event.currentTarget.blur()}
+                      />
                   </label>
 <label>Élève
                     <span className="gradebook-student-picker">
@@ -1980,11 +2043,11 @@ function App() {
                       </span>
                     )}
                   </label>
-                  {selectedGradeAssessment && selectedGradeStudentKey && selectedGradeStudentEntry && <label>Note sur {selectedGradeAssessment.maxScore}
+                  {selectedGradeAssessment && selectedGradeStudentKey && selectedGradeStudentEntry && <label>Note sur {gradeMaxScore}
                     <input
                       type="number"
                       min="0"
-                      max={selectedGradeAssessment.maxScore}
+                      max={gradeMaxScore}
                       step="0.25"
                       required
                       disabled={gradeEntryLocked}
@@ -1997,7 +2060,7 @@ function App() {
                     <input
                       type="range"
                       min="0"
-                      max={selectedGradeAssessment.maxScore}
+                      max={gradeMaxScore}
                       step="0.25"
                       disabled={gradeEntryLocked}
                       value={gradeDrafts[`${selectedGradeAssessment.id}::${selectedGradeStudentKey}`] ?? (gradeEntryLocked ? selectedGradeAssessment.grades[selectedGradeStudentKey] ?? 0 : 0)}
@@ -2011,7 +2074,17 @@ function App() {
                     </button>
                   )}
                 </div>
-                {showCreateAssessmentForm && <form className="gradebook-create-form" onSubmit={createGradeAssessment}>
+                {showCreateAssessmentForm && <div className="gradebook-create-overlay" role="presentation" onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) cancelCreateAssessmentForm();
+                }}>
+                  <form className="gradebook-create-form gradebook-create-dialog" onSubmit={createGradeAssessment}>
+                    <div className="gradebook-create-dialog-header">
+                      <div>
+                        <span className="results-panel-kicker">NOUVELLE ÉVALUATION</span>
+                        <h3>Créer une évaluation</h3>
+                      </div>
+                      <button type="button" className="class-details-close" aria-label="Fermer" onClick={cancelCreateAssessmentForm}><X size={18} /></button>
+                    </div>
                     <label>Nom de l’évaluation
                       <input required maxLength={70} value={gradeAssessmentName} onChange={(event) => setGradeAssessmentName(event.target.value)} placeholder="Ex. Dictée n° 1" />
                     </label>
@@ -2042,13 +2115,10 @@ function App() {
                         })}
                       </span>
                     </label>
-                    <label>Barème
-                      <input required type="number" min="1" max="1000" step="1" value={gradeAssessmentMax} onChange={(event) => setGradeAssessmentMax(event.target.value)} />
-                    </label>
                     <button type="submit" className="gradebook-create-button" disabled={!selectedGradeSubject}><Plus size={15} /> Créer l’évaluation</button>
                     <button type="button" className="gradebook-cancel-button" onClick={cancelCreateAssessmentForm}><X size={15} /> Annuler</button>
-                  </form>
-                }
+                    </form>
+                </div>}
               </div>
               {!gradeSubjectOptions.length && <div className="gradebook-no-subjects" role="status">
                 <p>Aucune matière n’a encore été ajoutée au catalogue. Ajoutez-en une pour pouvoir créer une évaluation.</p>
@@ -2060,7 +2130,7 @@ function App() {
                 <span>{selectedGradeAssessment.subject}</span>
                 <span>{resultTerms[selectedGradeAssessment.term]}</span>
                 <span>{formatFrenchDate(selectedGradeAssessment.date)}</span>
-                <span>Sur {selectedGradeAssessment.maxScore}</span>
+                <span>Sur {gradeMaxScore}</span>
               </div>}
               <div className="gradebook-list-toolbar">
                 <label className="gradebook-search"><Search size={15} /><span className="sr-only">Rechercher un élève</span>
@@ -2079,7 +2149,7 @@ function App() {
                 <div className="gradebook-progress-track"><i style={{ width: `${gradebookProgress}%` }} /></div>
               </div>}
               {selectedGradeAssessment ? gradebookStudents.length ? <div className="gradebook-table-wrap"><table className="gradebook-table">
-                <thead><tr><th>Élève</th><th>Classe</th><th>Note / {selectedGradeAssessment.maxScore}</th><th>Résultat / 20</th><th>État</th><th>Action</th></tr></thead>
+                <thead><tr><th>Élève</th><th>Classe</th><th>Note / {gradeMaxScore}</th><th>Résultat / 20</th><th>État</th><th>Action</th></tr></thead>
                 <tbody>{gradebookStudents.map((entry) => {
                   const { className, student } = entry;
                   const fullName = `${student.firstName || ""} ${student.lastName || ""}`.trim();
@@ -2088,8 +2158,8 @@ function App() {
                   return <tr key={getStudentKey(entry)}>
                     <td><span className="student"><span className={`student-avatar ${student.profileImage ? "has-profile-image" : ""}`}>{student.profileImage ? <img src={student.profileImage} alt="" /> : `${student.firstName?.[0] || ""}${student.lastName?.[0] || ""}`.toLocaleUpperCase("fr-FR")}</span>{fullName}</span></td>
                     <td><span className="registered-class-badge">{className}</span></td>
-                    <td>{isSaved ? `${savedGrade} / ${selectedGradeAssessment.maxScore}` : "—"}</td>
-                    <td>{isSaved ? <span className={`gradebook-result-badge ${savedGrade / selectedGradeAssessment.maxScore * 20 >= 10 ? "success" : "warning"}`}>{(savedGrade / selectedGradeAssessment.maxScore * 20).toFixed(1).replace(".", ",")} / 20</span> : "—"}</td>
+                    <td>{isSaved ? `${savedGrade} / ${gradeMaxScore}` : "—"}</td>
+                    <td>{isSaved ? <span className={`gradebook-result-badge ${savedGrade / gradeMaxScore * 20 >= 10 ? "success" : "warning"}`}>{(savedGrade / gradeMaxScore * 20).toFixed(1).replace(".", ",")} / 20</span> : "—"}</td>
                     <td><span className={`gradebook-row-status ${isSaved ? "entered" : "missing"}`}>{isSaved ? "Saisie" : "À saisir"}</span></td>
                     <td><button type="button" className={`gradebook-save-button ${isSaved ? "saved" : ""}`} onClick={() => selectGradeStudent(getStudentKey(entry))}>
                       {isSaved ? <Pencil size={14} /> : <Plus size={14} />}
